@@ -1,0 +1,4 @@
+triggers: [我听到哪了, 查看播放历史]
+slots:
+  playback_filter: 想查哪本书，或者哪一天的收听记录？
+action: playback

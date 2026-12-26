@@ -1,30 +1,45 @@
+from functools import lru_cache
 from pathlib import Path
-from functools import  cache,lru_cache
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
-    database_url: str = Field("localhost:5432", description="数据库的地址配置信息")
-    jwt_secret: str = Field("default-secret", description="JWT加密或者解密使用的秘钥")
+    database_url: str = Field(
+        "postgresql+psycopg://localhost/yt_customer", description="数据库的地址配置信息"
+    )
+    auto_create_tables: bool = False
+    jwt_secret: str = Field(..., description="JWT加密或者解密使用的秘钥")
     jwt_algorithm: str = Field("HS256", description="JWT加密或者解密使用的算法")
+    demo_login: bool = False
+    debug_chat: bool = False
+    demo_users: list[str] = ["910001", "910002"]
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    audio_base_url: str = "http://127.0.0.1:8001/api/v1"
     api_host: str = Field("localhost", description="服务的访问IP")
     api_port: int = Field("8000", description="服务访问的端口")
-    cors_origins: list[str] = Field([
-        "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"
-    ], description="允许跨域的源"
+    cors_origins: list[str] = Field(
+        [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5174",
+        ],
+        description="允许跨域的源",
     )
 
     conversation_idle_timeout_minutes: int = Field(30, description="会话的过期时间")
     message_merge_delay_ms: int = Field(800, description="消息防抖时间窗口")
 
-    internal_service_token: str = Field("customer-internal-token", description="服务内部访问令牌")
+    internal_service_token: str = Field(..., description="服务内部访问令牌")
     ai_worker_poll_interval_ms: int = Field(100, description="Woker领取Turn时间")
     ai_timeout_seconds: int = Field(30, description="请求AI Service的http超时时间")
-    ai_service_url: str = Field("http://127.0.0.1:8002", description="AI Service服务地址")
+    ai_service_url: str = Field(
+        "http://127.0.0.1:8002", description="AI Service服务地址"
+    )
     ai_worker_max_attempts: int = Field(3, description="当前轮次重试AI Service调用次数")
     ai_worker_retry_delay_seconds: int = Field(2, description="重试延时")
 
@@ -32,7 +47,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
 
-@lru_cache    # 缓存方法对象（地址）和方法返回值对象（地址）   {"func_address":"obj_address"} 带淘汰策略的缓存注解
-def  get_settings()->Settings:
-    return  Settings()
-
+@lru_cache  # 缓存方法对象（地址）和方法返回值对象（地址）   {"func_address":"obj_address"} 带淘汰策略的缓存注解
+def get_settings() -> Settings:
+    return Settings()

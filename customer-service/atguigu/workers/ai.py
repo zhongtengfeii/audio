@@ -1,93 +1,78 @@
 import asyncio
+import json
 import logging
-from typing import Any
 
 import httpx
+from redis.exceptions import RedisError
 
 from atguigu.app.services.auth import encode_access_token
 from atguigu.app.services.chat import ChatService
 from atguigu.common.settings import get_settings
 from atguigu.infrastructure.db import session_factory
+from atguigu.infrastructure.redis_client import redis_client
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
 class AIWorker:
-
     async def start(self):
-        logger.info("AI Worker已经启动")
-        # 轮询
-        error_count = 0
         while True:
             try:
-                claimed_turn = await self._claim_process_turn()
-                error_count = 0
+                if not await self._claim_process_turn():
+                    await asyncio.sleep(
+                        get_settings().ai_worker_poll_interval_ms / 1000
+                    )
             except Exception as exc:
-                error_count += 1  # 5
-                # a) 稍后重试(1--1s 2---2s 3--4s:指数级退避)
-                await asyncio.sleep(min(2 ** error_count, 30))  # 30
-                # b) 继续
-                continue
-            if not claimed_turn:
-                await asyncio.sleep(get_settings().ai_worker_poll_interval_ms / 1000)
+                logger.error("Worker failed: %s", type(exc).__name__)
+                await asyncio.sleep(2)
 
-    async def _claim_process_turn(self) -> bool:
-
-        """
-        职责： 领取轮次并且处理领取到的轮次
-        1. 领取轮次
-        1.1 领不到，直接返回False
-        1.2 领导了，处理，返回True
-        :return:
-        """
-        async  with session_factory() as session:
-            # 1. 实例化ChatService组件
-            chat_service = ChatService(session)
-
-            # 2. 领取轮次
-            claimed_turn = await chat_service.claim_turn_build_payload()
-            if claimed_turn is None:
+    async def _claim_process_turn(self):
+        async with session_factory() as session:
+            chat = ChatService(session)
+            claim = await chat.claim_turn_build_payload()
+            if not claim:
                 return False
-
-            claimed_turn, payload, user_id = claimed_turn
-
-            # 3. 调用ai_service
-            ai_result, error = await self._call_ai_service(payload, user_id)
-
-            # 4. 结算轮次入库
-            await chat_service.finish_turn(claimed_turn, ai_result, error)
-
-            # 5. 返回
-
+            turn, payload, user = claim
+            try:
+                result = await asyncio.wait_for(
+                    self._call_ai_service(payload, user, turn.response_mode == "sse"),
+                    get_settings().ai_timeout_seconds,
+                )
+            except Exception as exc:
+                logger.warning("turn %s: %s", turn.id, type(exc).__name__)
+                await chat.finish_turn(turn, None, exc)
+            else:
+                await chat.finish_turn(turn, result, None)
             return True
 
-    async def _call_ai_service(self,
-                               payload: dict[str, Any],
-                               user_id: str) -> tuple[dict[str, Any] | None, Exception | None]:
-        """
-        职责： 异步调用【1.磁盘文件读写、2.网络传输】 AI Service
-
-        """
-
-        # 1. 构建用户的身份认证信息jwt（Bearer jwt）
-        access_token = encode_access_token(user_id)
-
+    async def _call_ai_service(self, payload, user, stream):
+        s = get_settings()
         headers = {
-            "Authorization": f"Bearer {access_token}",
-            "X-Internal-Service-Token": get_settings().internal_service_token,
+            "Authorization": "Bearer " + encode_access_token(user),
+            "X-Internal-Service-Token": s.internal_service_token,
         }
-        timeout = httpx.Timeout(get_settings().ai_timeout_seconds, connect=3)
-
-        try:
-            async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-                response = await client.post(
-                    f"{get_settings().ai_service_url}/internal/v1/agent/runs",
-                    headers=headers,
-                    json=payload,
-                )
+        url = s.ai_service_url.rstrip("/") + "/internal/v1/agent/runs"
+        async with httpx.AsyncClient(
+            headers=headers, timeout=s.ai_timeout_seconds, trust_env=False
+        ) as client:
+            if not stream:
+                r = await client.post(url, json=payload)
+                r.raise_for_status()
+                return r.json()
+            publish = bool(s.redis_url)
+            async with client.stream("POST", url + "/stream", json=payload) as response:
                 response.raise_for_status()
-                return response.json(), None
-        except Exception as exc:
-            logger.exception("会话 %s 调用 AI Service 失败: %s", payload["conversation_id"], exc)
-            return None, exc
+                async for line in response.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    event = json.loads(line[6:])
+                    if event["event"] == "result":
+                        return event["data"]
+                    if publish:
+                        try:
+                            await redis_client.publish(
+                                "turn:" + payload["turn_id"], line[6:]
+                            )
+                        except RedisError:
+                            publish = False
+            raise RuntimeError("AI 流未完整结束")

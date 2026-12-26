@@ -1,0 +1,103 @@
+name: yueting
+x-service: &service
+  API_HOST: 0.0.0.0
+  JWT_SECRET: ${JWT_SECRET:?请先运行 scripts/configure.py}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?请先运行 scripts/configure.py}
+  AUDIO_BASE_URL: http://audio:8001/api/v1
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
+      MYSQL_USER: yt
+      MYSQL_PASSWORD: ${DB_PASSWORD:?missing}
+      MYSQL_DATABASE: yueting
+      TZ: Asia/Shanghai
+    volumes: [mysql-data:/var/lib/mysql]
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 --silent']
+      interval: 5s
+      retries: 30
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: yt
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?missing}
+      POSTGRES_DB: yt_customer
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./scripts/pg-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U yt -d yt_customer']
+      interval: 3s
+      retries: 25
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD','redis-cli','ping']
+      interval: 3s
+      retries: 15
+  audio:
+    build: ../audio-data
+    environment:
+      DB_HOST: mysql
+      DB_USER: yt
+      DB_PORT: 3306
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: yueting
+      APP_PORT: 8001
+    depends_on:
+      mysql: {condition: service_healthy}
+    healthcheck:
+      test: ['CMD','python','-c',"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 5s
+      retries: 25
+  ai:
+    build: ../ai-service
+    environment:
+      <<: *service
+      API_PORT: 8002
+      AI_DATABASE_URL: postgresql+psycopg://yt:${PG_PASSWORD}@pg/yt_ai
+      ENABLE_LLM: ${ENABLE_LLM:-false}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
+      LLM_FALLBACK_BASE_URL: ${LLM_FALLBACK_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-qwen-plus}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      TICKET_ETA: ${TICKET_ETA:-}
+    depends_on:
+      pg: {condition: service_healthy}
+      audio: {condition: service_healthy}
+    healthcheck:
+      test: ['CMD','python','-c',"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 5s
+      retries: 30
+  customer:
+    build: ../customer-service
+    environment:
+      <<: *service
+      API_PORT: 8000
+      DATABASE_URL: postgresql+psycopg://yt:${PG_PASSWORD}@pg/yt_customer
+      REDIS_URL: redis://redis:6379/0
+      AI_SERVICE_URL: http://ai:8002
+      DEMO_LOGIN: 'true'
+      DEBUG_CHAT: ${DEBUG_CHAT:-true}
+    depends_on:
+      pg: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      ai: {condition: service_healthy}
+    ports: ['127.0.0.1:8000:8000']
+    healthcheck:
+      test: ['CMD','python','-c',"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 4s
+      retries: 25
+  web:
+    build: ./audio-web
+    ports: ['127.0.0.1:5173:80']
+    depends_on:
+      customer: {condition: service_healthy}
+volumes:
+  mysql-data:
+  pg-data:

@@ -1,0 +1,4 @@
+triggers: [查下账单, 查我的购买记录]
+slots:
+  order_no: 请提供订单号，或点击下方「订单」选择要查询的订单。
+action: order

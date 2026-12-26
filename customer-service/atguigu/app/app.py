@@ -1,30 +1,43 @@
-"""
-创建和管理FastApi实例对象
-"""
 import asyncio
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
-from atguigu.app.routers import hello, chat, admin, realtime
+from atguigu.app.routers import admin, audio, chat, realtime, session
 from atguigu.common.settings import get_settings
+from atguigu.infrastructure.db import engine, init_db
+from atguigu.infrastructure.redis_client import redis_client
 from atguigu.workers.ai import AIWorker
 from atguigu.workers.realtime import RealtimeWorker
 
 
-async def lifespan(_: FastAPI):
-    # print("资源初始化动作")  # web应用启动之后
-    # 先启动两个Worker
-    asyncio.create_task(AIWorker().start())
-    asyncio.create_task(RealtimeWorker().start())
+@asynccontextmanager
+async def lifespan(app):
+    s = get_settings()
+    if s.auto_create_tables:
+        await init_db()
+    async with httpx.AsyncClient(
+        base_url=s.audio_base_url.rstrip("/") + "/", trust_env=False, timeout=12
+    ) as client:
+        app.state.audio = client
+        tasks = [asyncio.create_task(AIWorker().start())]
+        if s.redis_url:
+            tasks.append(asyncio.create_task(RealtimeWorker().start()))
+        try:
+            yield
+        finally:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await redis_client.aclose()
+            await engine.dispose()
 
-    yield  # 必须要，让fastapi处理路由请求
 
-    # print("资源释放动作")  # web应用关闭之前执行
-
-
-app = FastAPI(lifespan=lifespan)
-
+app = FastAPI(title="悦听书屋 · 用户与客服", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -32,8 +45,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+for module in (chat, admin, realtime, session, audio):
+    app.include_router(module.router)
 
-app.include_router(hello.router)
-app.include_router(chat.router)
-app.include_router(admin.router)
-app.include_router(realtime.router)
+
+@app.exception_handler(IntegrityError)
+async def conflict(request: Request, exc: IntegrityError):
+    return JSONResponse({"detail": "状态已更新，请刷新会话。"}, status_code=409)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}

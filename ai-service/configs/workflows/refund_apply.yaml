@@ -1,0 +1,6 @@
+triggers: [申请退费, 退货款]
+slots:
+  order_no: 请选择要退款的订单，或发送订单号。
+  refund_reason: 请问您申请退款的原因是什么？
+  refund_type: 请选择退款类型：整单退款，还是按明细退款？
+action: refund

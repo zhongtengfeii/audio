@@ -1,0 +1,6 @@
+triggers: [联系平台, 找客服登记]
+slots:
+  ticket_type: 请说明工单类型：播放异常、投诉、退款或账号问题。
+  order_no: 如有相关订单请发送订单号，未关联订单请回复「无订单」。
+  description: 请简要描述遇到的问题，方便客服跟进。
+action: ticket

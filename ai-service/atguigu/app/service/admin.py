@@ -1,17 +1,16 @@
 from io import BytesIO
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
 from fastapi import UploadFile
 from pypdf import PdfReader
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from atguigu.app.models.models import KnowledgeChunk, AgentTrace, AgentToolCall
+from atguigu.app.models.models import AgentToolCall, AgentTrace, KnowledgeChunk
 from atguigu.infrastructure.db import session_factory
 
 
 class AdminService:
-
     def __init__(self, session: AsyncSession):
         self._session = session
 
@@ -20,7 +19,11 @@ class AdminService:
         agent_trace = await self._session.get(AgentTrace, trace_id)
 
         # 2. 根据trace_id 查询工具运行的记录
-        stmt = select(AgentToolCall).where(AgentToolCall.trace_id == trace_id).order_by(AgentToolCall.created_at)
+        stmt = (
+            select(AgentToolCall)
+            .where(AgentToolCall.trace_id == trace_id)
+            .order_by(AgentToolCall.created_at)
+        )
 
         tool_calls = list((await self._session.scalars(stmt)).all())
 
@@ -28,21 +31,22 @@ class AdminService:
         return {
             "run": {
                 "id": agent_trace.id,
-                "state": (agent_trace.result or {}).get('reply_type') or agent_trace.status,
+                "state": (agent_trace.result or {}).get("reply_type")
+                or agent_trace.status,
                 "input_tokens": agent_trace.input_tokens,
                 "output_tokens": agent_trace.output_tokens,
                 "prompt_version": agent_trace.prompt_version,
-                "outcome": agent_trace.result
+                "outcome": agent_trace.result,
             },
             "tool_calls": [
                 {
-                    "tool_call_id":tool_call.tool_call_id,
+                    "tool_call_id": tool_call.tool_call_id,
                     "tool_name": tool_call.tool_name,
-                    "arguments":tool_call.arguments,
-                    "latency_ms": tool_call.latency_ms
+                    "arguments": tool_call.arguments,
+                    "latency_ms": tool_call.latency_ms,
                 }
                 for tool_call in tool_calls
-            ]
+            ],
         }
 
     async def get_runs(self) -> list[dict[str, Any]]:
@@ -61,11 +65,12 @@ class AdminService:
             {
                 "id": trace.id,
                 "conversation_id": trace.conversation_id,
-                "state": (trace.result or {}).get('reply_type') or trace.status,  # 先以回复类型为准，在以status为准
+                "state": (trace.result or {}).get("reply_type")
+                or trace.status,  # 先以回复类型为准，在以status为准
                 "model_name": trace.model_name,
                 "latency_ms": trace.latency_ms,
                 "input_tokens": trace.input_tokens,
-                "output_tokens": trace.output_tokens
+                "output_tokens": trace.output_tokens,
             }
             for trace in agent_traces
         ]
@@ -73,9 +78,15 @@ class AdminService:
     async def get_metrics(self) -> dict[str, Any]:
         return {
             "agent_runs": await self._metric(metric=func.count(AgentTrace.id)),
-            "average_latency_ms": await self._metric(metric=func.avg(AgentTrace.latency_ms)),
-            "input_tokens": await self._metric(metric=func.sum(AgentTrace.input_tokens)),
-            "output_tokens": await self._metric(metric=func.sum(AgentTrace.output_tokens))
+            "average_latency_ms": await self._metric(
+                metric=func.avg(AgentTrace.latency_ms)
+            ),
+            "input_tokens": await self._metric(
+                metric=func.sum(AgentTrace.input_tokens)
+            ),
+            "output_tokens": await self._metric(
+                metric=func.sum(AgentTrace.output_tokens)
+            ),
         }
 
     async def _metric(self, metric) -> int:
@@ -89,17 +100,16 @@ class AdminService:
 
         stmt = select(KnowledgeChunk).order_by(KnowledgeChunk.created_at)
 
-        chunks = list((await  self._session.scalars(stmt)))
+        chunks = list((await self._session.scalars(stmt)))
 
         return [
             {
                 "id": chunk.id,
                 "file_name": chunk.file_name,
                 "content": chunk.content,
-                "created_at": chunk.created_at
+                "created_at": chunk.created_at,
             }
             for chunk in chunks
-
         ]
 
     async def upload_knowledge(self, file: UploadFile) -> int:
@@ -116,15 +126,12 @@ class AdminService:
 
         # 3. 提取PDF所有页的内容
         content = "\n".join([page.extract_text() for page in pdf_reader.pages])
-        chunk = KnowledgeChunk(
-            file_name=file.filename,
-            content=content
+        chunks = [content[i : i + 500] for i in range(0, len(content), 450)]
+        self._session.add_all(
+            [KnowledgeChunk(file_name=file.filename, content=text) for text in chunks]
         )
-
-        self._session.add(chunk)
         await self._session.commit()
-
-        return 1
+        return len(chunks)
 
 
 async def search_kb():
@@ -132,18 +139,20 @@ async def search_kb():
     :return:
     """
 
-    async  with  session_factory() as session:
-        chunks = list((await session.scalars(select(KnowledgeChunk).order_by(KnowledgeChunk.created_at))).all())
+    async with session_factory() as session:
+        chunks = list(
+            (
+                await session.scalars(
+                    select(KnowledgeChunk).order_by(KnowledgeChunk.created_at)
+                )
+            ).all()
+        )
         return {
             "success": True,
             "code": "OK",
             "message": "查询知识文档成功",
             "data": [
-                {
-                    "file_name": chunk.file_name,
-                    "content": chunk.content
-                }
+                {"file_name": chunk.file_name, "content": chunk.content}
                 for chunk in chunks
-            ]
-
+            ],
         }

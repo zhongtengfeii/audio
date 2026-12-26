@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, text,Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from atguigu.app.models.enums import ConversationMode, TurnStatus, HandoffStatus
+from atguigu.app.models.enums import ConversationMode, HandoffStatus, TurnStatus
 from atguigu.common.utils import get_uid, get_utcnow
+
+DOCUMENT = JSON().with_variant(JSONB(), "postgresql")
 
 
 class Base(DeclarativeBase):
@@ -20,15 +22,24 @@ class Conversation(Base):
             "uq_open_conversation_per_user",
             "user_id",
             unique=True,
+            sqlite_where=text("mode IN ('AI', 'QUEUED', 'HUMAN')"),
             postgresql_where=text("mode IN ('AI', 'QUEUED', 'HUMAN')"),
         ),
     )
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("conv"))
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("conv")
+    )
     user_id: Mapped[str] = mapped_column(String(40), index=True)
-    mode: Mapped[str] = mapped_column(String(20), default=ConversationMode.AI, index=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
-    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow, onupdate=get_utcnow)
+    mode: Mapped[str] = mapped_column(
+        String(20), default=ConversationMode.AI, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
+    last_active_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow, onupdate=get_utcnow
+    )
 
 
 class Message(Base):
@@ -36,29 +47,58 @@ class Message(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     message_id: Mapped[str] = mapped_column(String(80), unique=True)
-    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id"), index=True
+    )
+    turn_id: Mapped[str | None] = mapped_column(String(80), index=True)
     role: Mapped[str] = mapped_column(String(20))
     message_type: Mapped[str] = mapped_column(String(20), default="text")
-    content: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    content: Mapped[dict[str, Any]] = mapped_column(DOCUMENT)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
 
 
 class ConversationTurn(Base):
     __tablename__ = "conversation_turns"
     __table_args__ = (
-        Index("uq_collecting_turn_per_conversation", "conversation_id", unique=True,
-              postgresql_where=text("status = 'COLLECTING'")),
-        Index("uq_executing_turn_per_conversation", "conversation_id", unique=True,
-              postgresql_where=text("status = 'RUNNING'"))
+        Index(
+            "uq_collecting_turn_per_conversation",
+            "conversation_id",
+            unique=True,
+            sqlite_where=text("status = 'COLLECTING'"),
+            postgresql_where=text("status = 'COLLECTING'"),
+        ),
+        Index(
+            "uq_executing_turn_per_conversation",
+            "conversation_id",
+            unique=True,
+            sqlite_where=text("status = 'RUNNING'"),
+            postgresql_where=text("status = 'RUNNING'"),
+        ),
     )
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("turn"))
-    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
-    status: Mapped[str] = mapped_column(String(30), default=TurnStatus.COLLECTING, index=True)
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("turn")
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id"), index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(30), default=TurnStatus.COLLECTING, index=True
+    )
+    response_mode: Mapped[str] = mapped_column(String(12), default="async")
+    state_version: Mapped[int] = mapped_column(default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict | None] = mapped_column(DOCUMENT)
+    diagnostics: Mapped[dict | None] = mapped_column(DOCUMENT)
     snapshot_message_id: Mapped[int | None] = mapped_column(Integer)
     collect_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
 
 
 class RealtimeEvent(Base):
@@ -66,9 +106,13 @@ class RealtimeEvent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     target: Mapped[str] = mapped_column(String(80), index=True)
-    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    data: Mapped[dict[str, Any]] = mapped_column(DOCUMENT)
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
 
 
 class Handoff(Base):
@@ -76,18 +120,52 @@ class Handoff(Base):
 
     __tablename__ = "handoffs"
     __table_args__ = (
-        Index("uq_open_handoff_per_conversation", "conversation_id", unique=True,
-              postgresql_where=text("status IN ('WAITING', 'ACTIVE')")),
+        Index(
+            "uq_open_handoff_per_conversation",
+            "conversation_id",
+            unique=True,
+            sqlite_where=text("status IN ('WAITING', 'ACTIVE')"),
+            postgresql_where=text("status IN ('WAITING', 'ACTIVE')"),
+        ),
     )
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("handoff"))
-    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("handoff")
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id"), index=True
+    )
     user_id: Mapped[str] = mapped_column(String(40), index=True)
     summary: Mapped[str] = mapped_column(Text)  # 客服侧看
-    status: Mapped[str] = mapped_column(String(20), default=HandoffStatus.WAITING,
-                                        index=True)  # 工单状态3种（WAITING：未被客服领取 ACTIVE:客服领取走 RESOLVE:工单被关闭）
-    staff_id: Mapped[str | None] = mapped_column(String(40), index=True) # 客服ID 领走【接单】之后才会更新
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    status: Mapped[str] = mapped_column(
+        String(20), default=HandoffStatus.WAITING, index=True
+    )  # 工单状态3种（WAITING：未被客服领取 ACTIVE:客服领取走 RESOLVE:工单被关闭）
+    staff_id: Mapped[str | None] = mapped_column(
+        String(40), index=True
+    )  # 客服ID 领走【接单】之后才会更新
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
 
 
+class ConversationState(Base):
+    __tablename__ = "conversation_states"
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(default=0)
+    data: Mapped[dict] = mapped_column(DOCUMENT, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow, onupdate=get_utcnow
+    )
 
+
+class ActionExecution(Base):
+    __tablename__ = "action_executions"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"))
+    status: Mapped[str] = mapped_column(String(24))
+    result: Mapped[dict | None] = mapped_column(DOCUMENT)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow, onupdate=get_utcnow
+    )

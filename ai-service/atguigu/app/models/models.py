@@ -2,13 +2,18 @@
 数据模型（两个数据模型）
 """
 
-from typing import Any
 from datetime import datetime
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
 from atguigu.app.models.enums import AgentTraceStatus
 from atguigu.common.utils import get_uid, get_utcnow
+
+DOCUMENT = JSON().with_variant(JSONB(), "postgresql")
+
 
 class Base(DeclarativeBase):
     pass
@@ -19,16 +24,30 @@ class AgentTrace(Base):
 
     __tablename__ = "agent_traces"
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("trace"))
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("trace")
+    )
     conversation_id: Mapped[str] = mapped_column(String(80), index=True)
-    status: Mapped[str] = mapped_column(String(30), default=AgentTraceStatus.RUNNING, index=True)
+    status: Mapped[str] = mapped_column(
+        String(30), default=AgentTraceStatus.RUNNING, index=True
+    )
     model_name: Mapped[str] = mapped_column(String(120))
     prompt_version: Mapped[str] = mapped_column(String(80))  # 预留
-    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)  # Agent运行完的结果(正常运行完的结果、异常原因结果)
-    input_tokens: Mapped[int] = mapped_column(Integer, default=0)                # Agent运行完一次任务，耗费的所有输入tokens
-    output_tokens: Mapped[int] = mapped_column(Integer, default=0)               # Agent运行完一次任务，耗费的所有输入tokens
-    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)       # Agent运行完一次任务，耗时ms
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    result: Mapped[dict[str, Any] | None] = mapped_column(
+        DOCUMENT, nullable=True
+    )  # Agent运行完的结果(正常运行完的结果、异常原因结果)
+    input_tokens: Mapped[int] = mapped_column(
+        Integer, default=0
+    )  # Agent运行完一次任务，耗费的所有输入tokens
+    output_tokens: Mapped[int] = mapped_column(
+        Integer, default=0
+    )  # Agent运行完一次任务，耗费的所有输入tokens
+    latency_ms: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )  # Agent运行完一次任务，耗时ms
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
 
 
 class AgentToolCall(Base):
@@ -36,22 +55,45 @@ class AgentToolCall(Base):
 
     __tablename__ = "agent_tool_calls"
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("tool"))
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("tool")
+    )
     trace_id: Mapped[str] = mapped_column(ForeignKey("agent_traces.id"), index=True)
     tool_call_id: Mapped[str] = mapped_column(String(120))
-    tool_name: Mapped[str] = mapped_column(String(80), index=True)               # 工具名字
-    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB)                     # 工具参数
-    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)  # 工具结果
-    success: Mapped[bool | None] = mapped_column(Boolean, nullable=True)         # 工具成功 or 失败
-    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)       # 调用工具的耗时
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    tool_name: Mapped[str] = mapped_column(String(80), index=True)  # 工具名字
+    arguments: Mapped[dict[str, Any]] = mapped_column(DOCUMENT)  # 工具参数
+    result: Mapped[dict[str, Any] | None] = mapped_column(
+        DOCUMENT, nullable=True
+    )  # 工具结果
+    success: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )  # 工具成功 or 失败
+    latency_ms: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )  # 调用工具的耗时
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
+
 
 class KnowledgeChunk(Base):
     """存储上传的 PDF 知识文档内容"""
 
     __tablename__ = "knowledge_chunks"
 
-    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: get_uid("kb"))
+    id: Mapped[str] = mapped_column(
+        String(80), primary_key=True, default=lambda: get_uid("kb")
+    )
     file_name: Mapped[str] = mapped_column(String(200), index=True)
     content: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=get_utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=get_utcnow
+    )
+
+
+class AgentRunStep(Base):
+    __tablename__ = "agent_run_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trace_id: Mapped[str] = mapped_column(ForeignKey("agent_traces.id"), index=True)
+    turn_id: Mapped[str] = mapped_column(String(80), index=True)
+    data: Mapped[dict] = mapped_column(DOCUMENT)

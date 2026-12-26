@@ -8,6 +8,10 @@ class AgentRunPayload(BaseModel):
     current_messages: list[dict[str, Any]]
     history_messages: list[dict[str, Any]]
 
+    turn_id: str = "adhoc"
+    state: dict[str, Any] = {}
+    state_version: int = 0
+
 
 class CurrentUser(BaseModel):
     user_id: str

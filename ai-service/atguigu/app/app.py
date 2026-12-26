@@ -1,31 +1,27 @@
-import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 
 from atguigu.agent.agent import create_ai_agent
-
-logging.basicConfig(level=logging.INFO)
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from atguigu.app.routers import run, admin
-
-logger = logging.getLogger(__name__)
+from atguigu.app.routers import admin, run
+from atguigu.common.settings import get_settings
+from atguigu.infrastructure.db import engine, init_db
 
 
-async def lifespan(app: FastAPI):
-    logger.info("开始准备初始化Agent")
-    app.state.agent = create_ai_agent()  # type: ignore
-    yield  # 处理路由请求
+@asynccontextmanager
+async def lifespan(app):
+    if get_settings().auto_create_tables:
+        await init_db()
+    app.state.agent = create_ai_agent()
+    yield
+    await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+app = FastAPI(title="悦听 · 智能客服引擎", lifespan=lifespan)
 app.include_router(run.router)
 app.include_router(admin.router)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": bool(app.state.agent)}
